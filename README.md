@@ -351,6 +351,10 @@ Matches the response body against the given [Subresource Integrity](https://deve
 
 `integrity` may either be a string or an [`ssri`](https://npm.im/ssri) `Integrity`-like.
 
+Successful (`2xx`) responses are verified, even when their body is empty, except `204 No Content` and `205 Reset Content` responses and responses to `HEAD` requests. Redirects and other `3xx` responses, and error responses, are returned unverified, so callers that use the bodies of those responses need to verify them some other way. For a `206 Partial Content` response, the partial content that was returned is what gets verified.
+
+Verification happens while the body is read, so callers must handle `EINTEGRITY` errors from the response body (for example, from `res.buffer()` or `error` events on `res.body`).
+
 ##### Example
 
 ```javascript
