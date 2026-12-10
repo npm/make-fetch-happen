@@ -207,3 +207,82 @@ t.test('skip integrity check for error reponses', async (t) => {
   t.same(buf, Buffer.from('Forbidden'), 'got the body without validating')
   t.ok(srv.isDone())
 })
+
+t.test('integrity verification for non-200 success responses', async (t) => {
+  const srv = nock(HOST)
+    .get('/created')
+    .reply(201, CONTENT)
+    .get('/created-bad')
+    .reply(201, Buffer.from('pwnd'))
+    .get('/non-authoritative-bad')
+    .reply(203, Buffer.from('pwnd'))
+    .get('/partial-bad')
+    .reply(206, Buffer.from('pwnd'))
+
+  const safetch = fetch.defaults({
+    integrity: INTEGRITY,
+  })
+
+  const goodRes = await safetch(`${HOST}/created`)
+  t.equal(goodRes.status, 201)
+  const goodBuf = await goodRes.buffer()
+  t.same(goodBuf, CONTENT, 'good 201 content passed scrutiny')
+
+  for (const [path, status] of [
+    ['/created-bad', 201],
+    ['/non-authoritative-bad', 203],
+    ['/partial-bad', 206],
+  ]) {
+    const badRes = await safetch(`${HOST}${path}`)
+    t.equal(badRes.status, status)
+    await t.rejects(() => badRes.buffer(), { code: 'EINTEGRITY' },
+      `bad ${status} content failed checksum`)
+  }
+  t.ok(srv.isDone())
+})
+
+t.test('integrity verification for uncacheable non-200 responses', async (t) => {
+  const srv = nock(HOST)
+    .get('/created-cached')
+    .reply(201, Buffer.from('pwnd'))
+
+  const res = await fetch(`${HOST}/created-cached`, {
+    cachePath: CACHE,
+    integrity: INTEGRITY,
+  })
+  t.equal(res.status, 201)
+  t.equal(res.headers.get('x-local-cache-status'), 'skip', 'response was not cached')
+  await t.rejects(() => res.buffer(), { code: 'EINTEGRITY' }, 'bad content failed checksum')
+  t.ok(srv.isDone())
+})
+
+t.test('skip integrity verification for responses without content', async (t) => {
+  const srv = nock(HOST)
+    .get('/nocontent')
+    .reply(204)
+    .get('/resetcontent')
+    .reply(205)
+    .head('/head-ok')
+    .reply(200)
+    .head('/head-created')
+    .reply(201)
+
+  const safetch = fetch.defaults({
+    integrity: INTEGRITY,
+  })
+
+  for (const [path, status] of [['/nocontent', 204], ['/resetcontent', 205]]) {
+    const res = await safetch(`${HOST}${path}`)
+    t.equal(res.status, status)
+    const buf = await res.buffer()
+    t.same(buf, Buffer.alloc(0), `${status} has no content to verify`)
+  }
+
+  for (const [path, status] of [['/head-ok', 200], ['/head-created', 201]]) {
+    const res = await safetch(`${HOST}${path}`, { method: 'HEAD' })
+    t.equal(res.status, status)
+    const buf = await res.buffer()
+    t.same(buf, Buffer.alloc(0), `HEAD ${status} has no content to verify`)
+  }
+  t.ok(srv.isDone())
+})
